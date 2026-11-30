@@ -12,6 +12,9 @@ COS uses Supabase APIs rather than a custom REST server.
 | `cs_issue_approval_token(...)` | Authenticated scoped member | Create a short-lived client approval token |
 | `cs_client_approval(...)` | Possession of one-time token | Read exact versions or record a decision |
 | `admin-user-provisioning` | Authenticated user + server checks | Governed account lifecycle |
+| `social-publisher` | Authenticated user + scoped membership + exact origin | Instagram connection initiation, uploads, previews and scheduling |
+| `social-publisher-callback` | Single-use origin-bound OAuth state | Server-side Meta code exchange and connection persistence |
+| `social-publisher-worker` | Server-only worker token | Token refresh and provider-confirmed publishing |
 
 ## Edge Function request contract
 
@@ -52,5 +55,5 @@ PostgreSQL requests/responses are snake_case. Feature adapters translate to came
 
 ## Not present
 
-There are no application-owned REST routes, GraphQL schema, webhooks, email endpoints, background-job APIs, or third-party integration endpoints. Do not document navigation labels as APIs.
+There are no application-owned REST routes, custom GraphQL schema, provider webhook endpoints, or email endpoints. Supabase Edge Functions provide the governed provisioning and Instagram integration endpoints above; the publisher worker is invoked by the separately enabled Supabase Cron/pg_net operation. Do not document navigation labels as APIs.
 

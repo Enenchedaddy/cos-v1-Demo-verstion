@@ -6,7 +6,7 @@ Implemented in **Sales & Marketing → Content & Social → Social Publisher**. 
 
 The user has entered the Instagram staging app ID, secret and selected API version in server configuration. A credential-free check on 2026-09-29 confirmed that the publisher accepts preflight from `http://localhost:3000` (204), rejects unauthenticated requests (401) and rejects an untrusted origin (403). These checks do not verify the app-secret value, completion of Instagram authorization or delivery of a post. Final account connection and real publishing verification remain outstanding; leave the scheduler inactive for connection testing.
 
-The frontend supports hosted HTTPS use, but the publisher currently accepts one configured origin. Before connecting from a hosted staging website, confirm its exact origin and follow the [hosted staging guide](../social-publisher-hosted-staging.md). No hosted origin, permission, database or production setting was changed as part of this documentation/check-command update.
+The frontend supports local and hosted HTTPS use through an exact server-side origin allowlist. Each connection attempt binds its initiating origin to single-use OAuth state. Before connecting from a hosted staging website, confirm its exact origin and follow the [hosted staging guide](../social-publisher-hosted-staging.md).
 
 The latest Vercel deployment recorded on GitHub is labelled Production. A preflight sent to the staging publisher with that deployment's origin returned 403, confirming that origin is not currently allowed. This was an origin-header check only, not an authenticated hosted browser test. Keep this update on a non-production branch until the intended staging website is confirmed.
 
@@ -53,9 +53,10 @@ The initial staging accounts have brand-level memberships only. Company onboardi
 2. **Completed:** `social-publisher`, `social-publisher-callback` and `social-publisher-worker` deployed. `supabase/config.toml` disables gateway JWT verification for these functions because their handlers explicitly verify user sessions, single-use OAuth state, or a separate worker secret. `admin-user-provisioning` remains unchanged.
 3. Configure these **Supabase-managed Edge Function secrets**, not `.env.local` frontend values or committed files:
    - `COS_PUBLISHER_EXPECTED_PROJECT_REF`: confirmed staging project reference.
-   - `COS_PUBLISHER_APP_ORIGIN`: the exact allowed application origin; prefer HTTPS outside localhost.
-   - `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`: the approved Meta application.
-   - `INSTAGRAM_API_VERSION`: an explicit supported version such as `v25.0`, verified against the application's Meta settings.
+   - `COS_PUBLISHER_APP_ORIGINS`: comma-separated exact application origins; HTTPS is required outside loopback development.
+   - `META_APP_ID`, `META_APP_SECRET`: the approved existing Meta application.
+   - `META_API_VERSION`: an explicit supported version such as `v26.0`, verified against the application's Meta settings.
+   - `META_REDIRECT_URI`: the exact public HTTPS `social-publisher-callback` URL registered with Meta.
    - `COS_PUBLISHER_WORKER_TOKEN`: a cryptographically random server-only secret, at least 32 characters.
    - `COS_PUBLISHER_ENABLED`: set to `true` only for the approved test environment.
    Supabase's server-provided URL, anon key and service-role key remain in server configuration. Never copy the service-role key into Vite variables, tests or source.

@@ -1,5 +1,6 @@
-import { configuration, environment, json, serverClient, service } from '../_shared/publisher-runtime.ts';
+import { configuration, environment, json, metaConfiguration, serverClient, service } from '../_shared/publisher-runtime.ts';
 import { InstagramClient, jpegDimensions, ProviderError, sha256 } from '../_shared/instagram.ts';
+import { MetaInstagramOAuthService } from '../_shared/integrations/meta-instagram.ts';
 import { validateCaption } from '../_shared/publisher-rules.ts';
 
 Deno.serve(async req => {
@@ -16,13 +17,18 @@ Deno.serve(async req => {
     if (!job) return json({ processed: 0 });
     const context = { job_id: job.job_id, lease_id: job.lease_id };
     if (Date.parse(job.expires_at) < Date.now() + 2 * 86400_000) {
-      const refreshUrl = new URL('https://graph.instagram.com/refresh_access_token');
-      refreshUrl.search = new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: job.access_token }).toString();
-      const response = await fetch(refreshUrl, { signal: AbortSignal.timeout(15_000) });
-      const token = await response.json();
-      if (!response.ok || !token.access_token || !Number.isFinite(token.expires_in)) throw new ProviderError(false, true, 'refresh');
-      await service('account.refresh', { ...context, access_token: token.access_token, expires_at: new Date(Date.now() + token.expires_in * 1000).toISOString() });
-      job.access_token = token.access_token;
+      let refreshed;
+      try {
+        refreshed = await new MetaInstagramOAuthService(metaConfiguration(config)).refresh({
+          accessToken: job.access_token,
+          accessTokenExpiresAt: job.expires_at,
+          scopes: [],
+        });
+      } catch {
+        throw new ProviderError(false, true, 'refresh');
+      }
+      await service('account.refresh', { ...context, access_token: refreshed.accessToken, expires_at: refreshed.accessTokenExpiresAt });
+      job.access_token = refreshed.accessToken;
     }
     const provider = new InstagramClient(job.access_token, config.apiVersion);
     if (!job.container_id) {
@@ -46,6 +52,9 @@ Deno.serve(async req => {
     externalId = await provider.publish(job.provider_account_id, job.container_id);
     const permalink = await provider.permalink(externalId);
     await service('job.result', { ...context, status: 'PUBLISHED', external_id: externalId, external_url: permalink, message: null });
+    await serverClient().from('cs_social_accounts').update({
+      last_successful_sync_at: new Date().toISOString(),
+    }).eq('id', job.account_id);
     return json({ processed: 1, published: true });
   } catch (error) {
     if (job) {

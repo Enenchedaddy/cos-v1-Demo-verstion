@@ -50,7 +50,7 @@ async function main() {
   for (const result of results) console.log(`${result.passed ? 'PASS' : 'FAIL'} ${result.name} (HTTP ${result.status})`);
   console.log('This checks configuration boundaries only, not hosted page loading, Meta credentials, account connection or publishing.');
   if (results.some(result => !result.passed)) {
-    console.error('Review staging COS_PUBLISHER_APP_ORIGIN, project guard and enabled setting; do not relax origin or authentication checks.');
+    console.error('Review COS_PUBLISHER_APP_ORIGINS, the project guard, and the enabled setting; do not relax origin or authentication checks.');
     process.exitCode = 1;
   }
 }

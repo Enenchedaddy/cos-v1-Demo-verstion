@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { supabase } from '../supabaseClient';
 import { can } from './domain';
 import type { ContentSocialSession, ContentSocialState, ScopeContext } from './model';
-import { invokePublisher, loadPublisher, publisherCommand, safeInstagramUrl, validateCaption, validateInstagramImage, zonedLocalToUtc, type PublisherJob, type SocialAccount } from './publisher';
+import { instagramConnectionOutcome, invokePublisher, loadPublisher, publisherCommand, safeInstagramUrl, socialAccountStatus, validateCaption, validateInstagramImage, zonedLocalToUtc, type PublisherJob, type SocialAccount } from './publisher';
 
 interface Props {
   scope: ScopeContext;
@@ -35,6 +35,7 @@ export default function SocialPublisher({ scope, state, session, onReload, onRou
   const canPublish = can(roles, 'publish.confirm');
   const timezone = scope.timezone ?? 'UTC';
   const selectedAccount = accounts.find(account => account.id === accountId);
+  const selectedAccountStatus = selectedAccount ? socialAccountStatus(selectedAccount) : undefined;
   const briefs = state.briefs.filter(brief => brief.status === 'APPROVED' && !brief.deletedAt && brief.channels.includes('Instagram') && brief.formats.includes('Static'));
   const versions = state.versions.filter(version => state.variants.some(variant => variant.id === version.variantId && variant.channel === 'Instagram' && variant.format === 'Static' && variant.currentVersionId === version.id) &&
     state.approvals.some(approval => approval.status === 'APPROVED' && !approval.deletedAt && approval.targets.some(target => target.versionId === version.id && target.variantId === version.variantId)));
@@ -42,7 +43,7 @@ export default function SocialPublisher({ scope, state, session, onReload, onRou
   const refresh = useCallback(async () => {
     const result = await loadPublisher(scope);
     setAccounts(result.accounts); setJobs(result.jobs); setLoading(false);
-    setAccountId(previous => result.accounts.some(account => account.id === previous) ? previous : result.accounts.find(account => account.status === 'CONNECTED')?.id ?? '');
+    setAccountId(previous => result.accounts.some(account => account.id === previous) ? previous : result.accounts.find(account => socialAccountStatus(account) === 'CONNECTED')?.id ?? '');
   }, [scope]);
   useEffect(() => {
     let active = true;
@@ -51,7 +52,7 @@ export default function SocialPublisher({ scope, state, session, onReload, onRou
         const result = await loadPublisher(scope);
         if (!active) return;
         setAccounts(result.accounts); setJobs(result.jobs); setLoading(false);
-        setAccountId(previous => result.accounts.some(account => account.id === previous) ? previous : result.accounts.find(account => account.status === 'CONNECTED')?.id ?? '');
+        setAccountId(previous => result.accounts.some(account => account.id === previous) ? previous : result.accounts.find(account => socialAccountStatus(account) === 'CONNECTED')?.id ?? '');
       } catch (reason) { if (active) { setError(reason instanceof Error ? reason.message : 'Publisher unavailable.'); setLoading(false); } }
     };
     void poll();
@@ -63,6 +64,16 @@ export default function SocialPublisher({ scope, state, session, onReload, onRou
     const url = URL.createObjectURL(file); setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
+  useEffect(() => {
+    // These query values are display-only. The database account row remains the connection truth.
+    const outcome = instagramConnectionOutcome(window.location.search);
+    if (!outcome) return;
+    if (outcome.kind === 'success') setNotice(outcome.message); else setError(outcome.message);
+    const clean = new URL(window.location.href);
+    clean.searchParams.delete('integration');
+    clean.searchParams.delete('connection');
+    window.history.replaceState(window.history.state, '', `${clean.pathname}${clean.search}${clean.hash}`);
+  }, []);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true); setError(undefined); setNotice(undefined);
@@ -76,7 +87,7 @@ export default function SocialPublisher({ scope, state, session, onReload, onRou
     window.location.assign(destination.href);
   });
   const createPost = () => run(async () => {
-    if (!file || !rights || !selectedAccount || selectedAccount.status !== 'CONNECTED') throw new Error('Select a connected account, image, and confirm image rights.');
+    if (!file || !rights || !selectedAccount || selectedAccountStatus !== 'CONNECTED') throw new Error('Select a connected account, image, and confirm image rights.');
     const copy = validateCaption(caption);
     const bitmap = await createImageBitmap(file);
     try { validateInstagramImage(file.type, file.size, bitmap.width, bitmap.height); } finally { bitmap.close(); }
@@ -91,7 +102,7 @@ export default function SocialPublisher({ scope, state, session, onReload, onRou
     onRouteChange('Production Pipeline');
   });
   const queue = (immediate: boolean) => run(async () => {
-    if (!selectedAccount || selectedAccount.status !== 'CONNECTED') throw new Error('Choose a connected account.');
+    if (!selectedAccount || selectedAccountStatus !== 'CONNECTED') throw new Error('Choose a connected account.');
     await invokePublisher('schedule', { account_id: accountId, version_id: versionId, local_time: immediate ? null : plannedAt, timezone, immediate, request_id: crypto.randomUUID() });
     setNotice(immediate ? 'Post queued for publishing. Its confirmed result will appear below.' : 'Post scheduled. COS does not need to remain open.');
     await refresh();
@@ -104,12 +115,18 @@ export default function SocialPublisher({ scope, state, session, onReload, onRou
     {session.mode === 'demo' && <p role="note" className="text-sm">Development fixtures cannot connect accounts or publish real posts.</p>}
     <section className="rounded-xl border border-[#D9E0EA] bg-white p-5" aria-label="Social accounts">
       <div className="flex flex-wrap items-end gap-4">
-        <label className="w-full min-w-0 text-xs font-semibold sm:w-auto sm:flex-1">Instagram account<select className="cs-input mt-2 min-h-11" value={accountId} onChange={event => setAccountId(event.target.value)} disabled={busy || loading}><option value="">{loading ? 'Loading accounts…' : 'Select an account'}</option>{accounts.map(account => <option key={account.id} value={account.id}>@{account.username} — {account.status.replaceAll('_', ' ').toLowerCase()}</option>)}</select></label>
-        {canConnect && <button className="cs-button-primary min-h-11" disabled={busy || session.mode === 'demo'} onClick={() => void connect()}>Connect Instagram</button>}
+        <label className="w-full min-w-0 text-xs font-semibold sm:w-auto sm:flex-1">Instagram account<select className="cs-input mt-2 min-h-11" value={accountId} onChange={event => setAccountId(event.target.value)} disabled={busy || loading}><option value="">{loading ? 'Loading accounts…' : 'Select an account'}</option>{accounts.map(account => <option key={account.id} value={account.id}>@{account.username} — {socialAccountStatus(account).replaceAll('_', ' ').toLowerCase()}</option>)}</select></label>
+        {canConnect && <button className="cs-button-primary min-h-11" disabled={busy || session.mode === 'demo'} onClick={() => void connect()}>{selectedAccountStatus === 'RECONNECT_REQUIRED' ? 'Reconnect Instagram' : 'Connect Instagram'}</button>}
         <button className="cs-button-secondary min-h-11" disabled={busy} onClick={() => void run(refresh)}>Refresh results</button>
       </div>
       {!loading && accounts.length === 0 && <p className="mt-3 text-sm text-[#65758B]">No account connected for this brand. A scoped manager or module administrator must connect an Instagram professional account.</p>}
-      {canConnect && selectedAccount?.status === 'CONNECTED' && <button className="cs-button-secondary mt-3 min-h-11" disabled={busy} onClick={() => {
+      {selectedAccount && <dl className="mt-4 grid gap-3 border-t border-[#E8EDF4] pt-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+        <div><dt className="font-semibold text-[#65758B]">Account</dt><dd className="mt-1 text-[#061B3A]">{selectedAccount.display_name || `@${selectedAccount.username}`}</dd></div>
+        <div><dt className="font-semibold text-[#65758B]">Status</dt><dd className="mt-1 text-[#061B3A]">{selectedAccountStatus?.replaceAll('_', ' ').toLowerCase()}</dd></div>
+        <div><dt className="font-semibold text-[#65758B]">Token expiry</dt><dd className="mt-1 text-[#061B3A]">{selectedAccount.token_expires_at ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(selectedAccount.token_expires_at)) : 'Unknown'}</dd></div>
+        <div><dt className="font-semibold text-[#65758B]">Last sync</dt><dd className="mt-1 text-[#061B3A]">{selectedAccount.last_successful_sync_at ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(selectedAccount.last_successful_sync_at)) : 'Not recorded'}</dd></div>
+      </dl>}
+      {canConnect && selectedAccount && selectedAccountStatus !== 'DISCONNECTED' && <button className="cs-button-secondary mt-3 min-h-11" disabled={busy} onClick={() => {
         if (window.confirm(`Disconnect @${selectedAccount.username}? Pending posts will stop; history will be retained.`)) void run(async () => { await publisherCommand('account.disconnect', { account_id: accountId }); await refresh(); });
       }}>Disconnect selected account</button>}
     </section>
@@ -123,7 +140,7 @@ export default function SocialPublisher({ scope, state, session, onReload, onRou
           <label className="block text-xs font-semibold">JPEG image<input ref={uploadInput} required type="file" accept="image/jpeg" className="mt-2 block min-h-11 w-full text-xs" onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>
           {preview && <img src={preview} alt="Selected post image preview" className="max-h-64 max-w-full rounded-lg object-contain" />}
           <label className="flex min-h-11 items-center gap-2 text-xs"><input required type="checkbox" checked={rights} onChange={event => setRights(event.target.checked)} />I confirm this brand has permission to publish this image.</label>
-          <button disabled={busy || !canCreate || !selectedAccount || selectedAccount.status !== 'CONNECTED' || session.mode === 'demo'} className="cs-button-primary min-h-11">{busy ? 'Working…' : 'Create post for review'}</button>
+          <button disabled={busy || !canCreate || !selectedAccount || selectedAccountStatus !== 'CONNECTED' || session.mode === 'demo'} className="cs-button-primary min-h-11">{busy ? 'Working…' : 'Create post for review'}</button>
           {!canCreate && <p className="text-xs text-[#65758B]">Your scoped role cannot create posts. You can still use the actions assigned to you.</p>}
         </form>
       </section>
@@ -132,7 +149,7 @@ export default function SocialPublisher({ scope, state, session, onReload, onRou
         <label className="mt-4 block text-xs font-semibold">Approved post<select className="cs-input mt-2 min-h-11" value={versionId} onChange={event => setVersionId(event.target.value)}><option value="">Choose a version</option>{versions.map(version => <option key={version.id} value={version.id}>{state.contentItems.find(item => item.id === version.contentItemId)?.title} — v{version.versionNumber}</option>)}</select></label>
         <button className="cs-link my-3 min-h-11" onClick={() => onRouteChange('Approvals')}>Open approvals</button>
         <label className="block text-xs font-semibold">Scheduled time ({timezone})<input type="datetime-local" className="cs-input mt-2 min-h-11" value={plannedAt} onChange={event => setPlannedAt(event.target.value)} /></label>
-        <div className="mt-4 flex flex-wrap gap-3"><button disabled={busy || !canPublish || !versionId || selectedAccount?.status !== 'CONNECTED' || session.mode === 'demo'} className="cs-button-primary min-h-11" onClick={() => void queue(true)}>Publish now</button><button disabled={busy || !canPublish || !versionId || !plannedAt || selectedAccount?.status !== 'CONNECTED' || session.mode === 'demo'} className="cs-button-secondary min-h-11" onClick={() => {
+        <div className="mt-4 flex flex-wrap gap-3"><button disabled={busy || !canPublish || !versionId || selectedAccountStatus !== 'CONNECTED' || session.mode === 'demo'} className="cs-button-primary min-h-11" onClick={() => void queue(true)}>Publish now</button><button disabled={busy || !canPublish || !versionId || !plannedAt || selectedAccountStatus !== 'CONNECTED' || session.mode === 'demo'} className="cs-button-secondary min-h-11" onClick={() => {
           try { zonedLocalToUtc(plannedAt, timezone); void queue(false); } catch (reason) { setError((reason as Error).message); }
         }}>Schedule post</button></div>
         <p className="mt-4 text-xs leading-5 text-[#65758B]">Publishing runs on the server. A queued post is not marked published until Instagram confirms delivery.</p>

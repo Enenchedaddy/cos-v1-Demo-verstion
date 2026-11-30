@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applicableRoles, canOnboard, safeInstagramUrl, validateCaption, validateInstagramImage, zonedLocalToUtc } from './publisher';
+import { applicableRoles, assertInstagramConnectionOrigin, canOnboard, instagramConnectionOutcome, safeInstagramUrl, socialAccountStatus, validateCaption, validateInstagramImage, zonedLocalToUtc, type SocialAccount } from './publisher';
 import { can } from './domain';
 
 describe('publisher timezone interpretation', () => {
@@ -36,4 +36,24 @@ describe('Instagram v1 validation', () => {
   ])('rejects unsupported image %s/%s/%s/%s', (type, size, width, height) => expect(() => validateInstagramImage(type as string, size as number, width as number, height as number)).toThrow());
   it('rejects blank, overlong, and hashtag-heavy captions', () => { for (const value of ['', 'x'.repeat(2201), '#one '.repeat(31)]) expect(() => validateCaption(value)).toThrow(); });
   it('only accepts actual Instagram HTTPS result links', () => { expect(safeInstagramUrl('https://www.instagram.com/p/abc/')).toBeTruthy(); for (const value of ['javascript:alert(1)', 'https://instagram.com.attacker.test/post', 'http://instagram.com/post']) expect(safeInstagramUrl(value)).toBeNull(); });
+});
+
+describe('Instagram connection state', () => {
+  it('explains the HTTPS requirement on a private LAN address', () => {
+    expect(() => assertInstagramConnectionOrigin('http://192.168.68.110:3001')).toThrow('Instagram connection requires HTTPS at this address.');
+  });
+  it.each(['http://localhost:3000', 'https://cos-staging.example.com'])('allows the connection request from %s', origin => {
+    expect(() => assertInstagramConnectionOrigin(origin)).not.toThrow();
+  });
+  const account = { status: 'CONNECTED', token_expires_at: '2026-12-01T00:00:00Z' } as SocialAccount;
+  it('requires reconnection when the persisted token has expired', () => {
+    expect(socialAccountStatus(account, Date.parse('2026-11-30T00:00:00Z'))).toBe('CONNECTED');
+    expect(socialAccountStatus(account, Date.parse('2026-12-02T00:00:00Z'))).toBe('RECONNECT_REQUIRED');
+  });
+  it('maps only sanitized callback outcomes to UI messages', () => {
+    expect(instagramConnectionOutcome('?integration=instagram&connection=connected')).toMatchObject({ kind: 'success' });
+    expect(instagramConnectionOutcome('?integration=instagram&connection=cancelled')).toMatchObject({ kind: 'error' });
+    expect(instagramConnectionOutcome('?integration=instagram&connection=failed&access_token=secret')).toMatchObject({ kind: 'error' });
+    expect(instagramConnectionOutcome('?integration=tiktok&connection=connected')).toBeNull();
+  });
 });

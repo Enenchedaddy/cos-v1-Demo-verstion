@@ -115,7 +115,7 @@ The seed script is destructive in effect even though it only inserts. It require
 
 The SPA has Vercel history-fallback configuration in `vercel.json`. Supabase migrations and Edge Functions deploy separately through the approved Supabase workflow. No CI/CD or Docker configuration is currently committed, but the repository's Vercel Git integration is active: GitHub deployment records checked on 2026-09-29 mark the latest `main` commits as **Production**. Do not push to `main` for a staging-only task. A local production build does not itself deploy anything.
 
-The frontend is not limited to localhost. Instagram uses one server-configured frontend origin for both CORS and the OAuth return destination. Follow the [hosted staging setup and connection checks](docs/social-publisher-hosted-staging.md) before using Connect Instagram on an approved HTTPS staging website. Hosting the frontend alone does not change the publisher's origin setting.
+The frontend is not limited to localhost. Instagram uses a server-configured exact origin allowlist for CORS, and every OAuth request binds its initiating origin to its single-use state. Follow the [social integration deployment guide](docs/development/social-integrations.md) and [hosted staging checks](docs/social-publisher-hosted-staging.md) before using Connect Instagram on an approved HTTPS website. Hosting the frontend alone does not change the publisher origin allowlist.
 
 ## Documentation
 

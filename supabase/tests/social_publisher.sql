@@ -37,10 +37,13 @@ begin
     raise exception 'Browser was able to invoke the service RPC';
   exception when insufficient_privilege then null; end;
   begin
+    perform public.cs_publisher_begin_oauth(current_setting('test.actor')::uuid, current_setting('test.brand')::uuid, repeat('a',64), 'https://cos.example.com');
+    raise exception 'Browser was able to create an OAuth connection request';
+  exception when insufficient_privilege then null; end;
+  begin
     perform public.cs_publisher_command('oauth.begin', jsonb_build_object('brand_id', current_setting('test.other_brand'), 'state_hash', repeat('b',64)));
     raise exception 'Cross-brand OAuth was authorized';
   exception when insufficient_privilege then null; end;
-  perform public.cs_publisher_command('oauth.begin', jsonb_build_object('brand_id', current_setting('test.brand'), 'state_hash', repeat('a',64)));
 end;
 $$;
 reset role;
@@ -60,13 +63,21 @@ update public.cs_memberships set client_id = current_setting('test.company')::uu
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 set local role service_role;
 do $$
-declare account uuid; media jsonb;
+declare account uuid; media jsonb; return_origin text;
 begin
-  perform public.cs_publisher_service('oauth.consume', jsonb_build_object('state_hash', repeat('a',64)));
+  perform public.cs_publisher_begin_oauth(current_setting('test.actor')::uuid, current_setting('test.brand')::uuid, repeat('a',64), 'https://cos.example.com');
+  return_origin := public.cs_publisher_consume_oauth_state(repeat('a',64));
+  if return_origin <> 'https://cos.example.com' then raise exception 'OAuth return origin was not preserved'; end if;
   begin
-    perform public.cs_publisher_service('oauth.consume', jsonb_build_object('state_hash', repeat('a',64)));
+    perform public.cs_publisher_consume_oauth_state(repeat('a',64));
     raise exception 'OAuth state replay succeeded';
   exception when raise_exception then if sqlerrm = 'OAuth state replay succeeded' then raise; end if; end;
+  insert into private.cs_publisher_oauth(state_hash, actor_id, brand_id, expires_at, return_origin)
+    values(repeat('d',64), current_setting('test.actor')::uuid, current_setting('test.brand')::uuid, now() - interval '1 minute', 'https://cos.example.com');
+  begin
+    perform public.cs_publisher_consume_oauth_state(repeat('d',64));
+    raise exception 'Expired OAuth state succeeded';
+  exception when raise_exception then if sqlerrm = 'Expired OAuth state succeeded' then raise; end if; end;
   account := (public.cs_publisher_service('oauth.complete', jsonb_build_object('state_hash', repeat('a',64), 'provider_account_id', '999900001111', 'username', 'transaction_test', 'access_token', 'synthetic-instagram-test-token', 'expires_at', now() + interval '30 days')) #>> '{}')::uuid;
   media := public.cs_publisher_service('media.register', jsonb_build_object('actor_id', current_setting('test.actor'), 'brand_id', current_setting('test.brand'), 'sha256', repeat('0',64), 'width', 1080, 'height', 1080, 'byte_size', 100));
   perform set_config('test.account', account::text, true);
