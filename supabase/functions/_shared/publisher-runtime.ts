@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.110.0';
+import { parseApplicationOrigins, resolveApplicationOrigin, validateMetaRedirectUri } from './integration-origins.ts';
 
 export class PublicError extends Error { constructor(message: string, public status = 400) { super(message); } }
 
@@ -8,13 +9,41 @@ export function environment(name: string): string {
   return value;
 }
 
+export function environmentAny(...names: string[]): string {
+  for (const name of names) {
+    const value = Deno.env.get(name);
+    if (value) return value;
+  }
+  throw new PublicError('Publishing is not configured for this environment.', 503);
+}
+
 export function configuration() {
   const url = environment('SUPABASE_URL');
   const expected = environment('COS_PUBLISHER_EXPECTED_PROJECT_REF');
   if (new URL(url).hostname !== `${expected}.supabase.co` || environment('COS_PUBLISHER_ENABLED') !== 'true') {
     throw new PublicError('Publishing is disabled for this environment.', 503);
   }
-  return { url, appOrigin: new URL(environment('COS_PUBLISHER_APP_ORIGIN')).origin, apiVersion: environment('INSTAGRAM_API_VERSION') };
+  try {
+    const configuredOrigins = Deno.env.get('COS_PUBLISHER_APP_ORIGINS') ?? environment('COS_PUBLISHER_APP_ORIGIN');
+    const redirectUri = Deno.env.get('META_REDIRECT_URI') ?? `${url}/functions/v1/social-publisher-callback`;
+    return {
+      url,
+      appOrigins: parseApplicationOrigins(configuredOrigins),
+      redirectUri: validateMetaRedirectUri(redirectUri),
+      apiVersion: environmentAny('META_API_VERSION', 'INSTAGRAM_API_VERSION'),
+    };
+  } catch {
+    throw new PublicError('Publishing is not configured for this environment.', 503);
+  }
+}
+
+export function metaConfiguration(config = configuration()) {
+  return {
+    appId: environmentAny('META_APP_ID', 'INSTAGRAM_APP_ID'),
+    appSecret: environmentAny('META_APP_SECRET', 'INSTAGRAM_APP_SECRET'),
+    redirectUri: config.redirectUri,
+    apiVersion: config.apiVersion,
+  };
 }
 
 export function serverClient() {
@@ -37,10 +66,17 @@ export async function service(action: string, payload: Record<string, unknown> =
   return data;
 }
 
-export function cors(req: Request, appOrigin: string) {
-  const origin = req.headers.get('Origin');
-  if (origin && origin !== appOrigin) throw new PublicError('Origin is not allowed.', 403);
-  return { 'Access-Control-Allow-Origin': appOrigin, 'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info', 'Access-Control-Allow-Methods': 'POST, OPTIONS', Vary: 'Origin' };
+export function requestOrigin(req: Request, appOrigins: readonly string[], required = false): string {
+  try {
+    return resolveApplicationOrigin(req.headers.get('Origin'), appOrigins, required);
+  } catch {
+    throw new PublicError('Origin is not allowed.', 403);
+  }
+}
+
+export function cors(req: Request, appOrigins: readonly string[]) {
+  const origin = requestOrigin(req, appOrigins);
+  return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info', 'Access-Control-Allow-Methods': 'POST, OPTIONS', Vary: 'Origin' };
 }
 
 export function json(data: unknown, status = 200, headers: Record<string, string> = {}) {

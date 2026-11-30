@@ -1,4 +1,5 @@
 import { supabase } from '../supabaseClient';
+import { normalizeApplicationOrigin } from '../../supabase/functions/_shared/integration-origins';
 import type { ModuleRole, ScopeContext } from './model';
 export { zonedLocalToUtc, validateCaption, validateInstagramImage, safeInstagramUrl } from '../../supabase/functions/_shared/publisher-rules';
 
@@ -24,6 +25,7 @@ export function availableBrandScopes(directory: CompanyDirectory): ScopeContext[
 export interface SocialAccount {
   id: string; workspace_id: string; client_id: string; brand_id: string;
   provider: 'INSTAGRAM'; provider_account_id: string; username: string;
+  display_name: string | null; granted_scopes: string[]; last_successful_sync_at: string | null;
   status: 'CONNECTED' | 'DISCONNECTED' | 'RECONNECT_REQUIRED'; token_expires_at: string | null;
 }
 export interface PublisherJob {
@@ -31,6 +33,30 @@ export interface PublisherJob {
   status: 'QUEUED' | 'PROCESSING' | 'PUBLISHED' | 'FAILED' | 'CANCELLED' | 'NEEDS_REVIEW';
   planned_at: string; timezone: string; attempts: number; last_error: string | null;
   external_url: string | null; external_id?: string | null; updated_at: string;
+}
+
+export function socialAccountStatus(account: SocialAccount, now = Date.now()): SocialAccount['status'] {
+  if (account.status === 'CONNECTED' && (!account.token_expires_at || Date.parse(account.token_expires_at) <= now)) return 'RECONNECT_REQUIRED';
+  return account.status;
+}
+
+export function instagramConnectionOutcome(search: string): { kind: 'success' | 'error'; message: string } | null {
+  const params = new URLSearchParams(search);
+  if (params.get('integration') !== 'instagram') return null;
+  switch (params.get('connection')) {
+    case 'connected': return { kind: 'success', message: 'Instagram connected. Account details were saved securely.' };
+    case 'cancelled': return { kind: 'error', message: 'Instagram authorization was cancelled. No connection was changed.' };
+    case 'failed': return { kind: 'error', message: 'Instagram could not complete the connection. Try again or review the server configuration.' };
+    default: return null;
+  }
+}
+
+export function assertInstagramConnectionOrigin(origin: string): void {
+  try {
+    normalizeApplicationOrigin(origin);
+  } catch {
+    throw new Error('Instagram connection requires HTTPS at this address. On the computer running COS, open the configured localhost URL.');
+  }
 }
 
 export function applicableRoles(memberships: ScopedMembership[], scope: Pick<ScopeContext, 'workspaceId' | 'clientId' | 'brandId'>): ModuleRole[] {
@@ -56,6 +82,7 @@ export async function publisherCommand<T = string>(action: string, payload: Reco
 }
 
 export async function invokePublisher<T>(action: string, payload: Record<string, unknown>): Promise<T> {
+  if (action === 'connect') assertInstagramConnectionOrigin(window.location.origin);
   const { data, error } = await supabase.functions.invoke('social-publisher', { body: { action, ...payload } });
   if (error) {
     const response = 'context' in error ? error.context : null;
@@ -63,7 +90,10 @@ export async function invokePublisher<T>(action: string, payload: Record<string,
       const body = await response.json().catch(() => null);
       if (typeof body?.error === 'string') throw new Error(body.error);
     }
-    throw new Error('The publishing service is unavailable. Check its staging deployment and configuration.');
+    if (action === 'connect') {
+      throw new Error('Could not reach the Instagram connection service from this address. Ask your COS administrator to verify the Supabase function and allowlist this exact site origin.');
+    }
+    throw new Error('The publishing service is unavailable. Check its deployment and configuration.');
   }
   if (data?.error) throw new Error(data.error);
   return data as T;

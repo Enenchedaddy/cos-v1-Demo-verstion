@@ -1,12 +1,13 @@
-import { authenticatedClient, configuration, cors, environment, json, PublicError, serverClient, service } from '../_shared/publisher-runtime.ts';
-import { jpegDimensions, numericId, sha256 } from '../_shared/instagram.ts';
+import { authenticatedClient, configuration, cors, json, metaConfiguration, PublicError, requestOrigin, serverClient, service } from '../_shared/publisher-runtime.ts';
+import { jpegDimensions, sha256 } from '../_shared/instagram.ts';
+import { MetaInstagramOAuthService } from '../_shared/integrations/meta-instagram.ts';
 import { zonedLocalToUtc } from '../_shared/publisher-rules.ts';
 
 Deno.serve(async req => {
   let headers: Record<string, string> = {};
   try {
     const config = configuration();
-    headers = cors(req, config.appOrigin);
+    headers = cors(req, config.appOrigins);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
     if (req.method !== 'POST') return json({ error: 'Method not allowed.' }, 405, headers);
     if (Number(req.headers.get('Content-Length') ?? 0) > 9 * 1024 * 1024) throw new PublicError('Image is too large.', 413);
@@ -31,13 +32,19 @@ Deno.serve(async req => {
       if (error || !data) throw new PublicError('Image preview unavailable.', 503);
       return json({ url: data.signedUrl }, 200, headers);
     }
-    const { client } = await authenticatedClient(req);
+    const { client, user } = await authenticatedClient(req);
     if (input.action === 'connect') {
+      const returnOrigin = requestOrigin(req, config.appOrigins, true);
       const state = [...crypto.getRandomValues(new Uint8Array(32))].map(n => n.toString(16).padStart(2, '0')).join('');
-      const { error } = await client.rpc('cs_publisher_command', { p_action: 'oauth.begin', p_payload: { brand_id: input.brand_id, state_hash: await sha256(state) } });
-      if (error) throw new PublicError('You cannot manage social connections for this brand.', 403);
-      const url = new URL('https://www.instagram.com/oauth/authorize');
-      url.search = new URLSearchParams({ client_id: environment('INSTAGRAM_APP_ID'), redirect_uri: `${config.url}/functions/v1/social-publisher-callback`, response_type: 'code', scope: 'instagram_business_basic,instagram_business_content_publish', state, enable_fb_login: '0', force_authentication: '1' }).toString();
+      const stateHash = await sha256(state);
+      const { error } = await serverClient().rpc('cs_publisher_begin_oauth', {
+        p_actor_id: user.id,
+        p_brand_id: input.brand_id,
+        p_state_hash: stateHash,
+        p_return_origin: returnOrigin,
+      });
+      if (error) throw new PublicError('You cannot manage social connections for this brand or have too many active connection requests.', 403);
+      const url = new MetaInstagramOAuthService(metaConfiguration(config)).authorizationUrl(state);
       return json({ url: url.href }, 200, headers);
     }
     if (input.action === 'schedule') {

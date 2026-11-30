@@ -24,6 +24,7 @@ This directory is the canonical description of the implemented system. Product d
 - [Security](security/overview.md)
 - [Local setup](development/setup.md)
 - [Social Publisher implementation](development/social-publisher.md)
+- [Social integration deployment and provider architecture](development/social-integrations.md)
 - [Hosted staging setup and connection checks](social-publisher-hosted-staging.md)
 - [Instagram CEO summary](project-progress/COS-Instagram-CEO-Summary.md)
 - [Conventions](development/conventions.md)
