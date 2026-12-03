@@ -66,7 +66,7 @@ The legacy singular `COS_PUBLISHER_APP_ORIGIN` and `INSTAGRAM_APP_ID` / `INSTAGR
 
 The Vite dev server can serve the app at a LAN address such as `http://192.168.68.110:3001`. Loading the page there does not grant that origin access to the Supabase publisher. The scheme, host, and port must all match the publisher configuration.
 
-- **On the computer running COS**, use `http://localhost:3000/app/sales-marketing` when `http://localhost:3000` is the configured origin. To start the server on that port, use `npm.cmd run dev -- --strictPort`. This makes a port conflict explicit instead of letting Vite switch to port 3001.
+- **On the computer running COS**, use `http://localhost:3000/app/sales-marketing` when `http://localhost:3000` is the configured origin. Run `npm.cmd run dev` to start one server on port 3000. If COS is already running there, open that instance. The dev command reports port conflicts and keeps the configured port.
 - **On another device**, open an approved HTTPS deployment or serve the LAN site through a trusted HTTPS hostname. After deploying the origin-aware publisher functions and applying their migration, include both the working localhost origin and the exact HTTPS origin in the Supabase Edge Function setting `COS_PUBLISHER_APP_ORIGINS`. Verify the hosted origin with the smoke check below.
 
 The Meta dashboard redirect URI remains the Supabase callback listed below. The app hostname belongs in the publisher allowlist.
