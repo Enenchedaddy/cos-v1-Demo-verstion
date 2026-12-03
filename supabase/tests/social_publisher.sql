@@ -60,6 +60,9 @@ end;
 $$;
 reset role;
 update public.cs_memberships set client_id = current_setting('test.company')::uuid, brand_id = current_setting('test.brand')::uuid where id = current_setting('test.membership')::uuid;
+-- Seed the expired fixture as the test runner. The service role uses RPCs for OAuth state.
+insert into private.cs_publisher_oauth(state_hash, actor_id, brand_id, expires_at, return_origin)
+values(repeat('d',64), current_setting('test.actor')::uuid, current_setting('test.brand')::uuid, now() - interval '1 minute', 'https://cos.example.com');
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 set local role service_role;
 do $$
@@ -72,8 +75,6 @@ begin
     perform public.cs_publisher_consume_oauth_state(repeat('a',64));
     raise exception 'OAuth state replay succeeded';
   exception when raise_exception then if sqlerrm = 'OAuth state replay succeeded' then raise; end if; end;
-  insert into private.cs_publisher_oauth(state_hash, actor_id, brand_id, expires_at, return_origin)
-    values(repeat('d',64), current_setting('test.actor')::uuid, current_setting('test.brand')::uuid, now() - interval '1 minute', 'https://cos.example.com');
   begin
     perform public.cs_publisher_consume_oauth_state(repeat('d',64));
     raise exception 'Expired OAuth state succeeded';
